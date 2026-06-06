@@ -126,6 +126,14 @@ exec(char *path, char **argv)
   p->sz = sz;
   p->trapframe->epc = elf.entry;  // initial program counter = main
   p->trapframe->sp = sp; // initial stack pointer
+  // The new image has no framebuffer mapping; drop the leaf PTEs on the
+  // old page table first (without freeing the kernel-owned fb pages) so
+  // proc_freepagetable's freewalk does not panic on leftover leaves.
+  if(p->fb_va){
+    uvmunmap(oldpagetable, p->fb_va, p->fb_pages, 0);
+    p->fb_va = 0;
+    p->fb_pages = 0;
+  }
   proc_freepagetable(oldpagetable, oldsz);
 
   return argc; // this ends up in a0, the first argument to main(argc, argv)

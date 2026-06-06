@@ -160,6 +160,14 @@ freeproc(struct proc *p)
   if(p->trapframe)
     kfree((void*)p->trapframe);
   p->trapframe = 0;
+  // Tear down any GPU framebuffer mapping before freeing the page table.
+  // The fb pages are kernel-owned, so do_free must be 0; otherwise
+  // freewalk would also panic on the still-present leaf PTEs.
+  if(p->pagetable && p->fb_va){
+    uvmunmap(p->pagetable, p->fb_va, p->fb_pages, 0);
+  }
+  p->fb_va = 0;
+  p->fb_pages = 0;
   if(p->pagetable)
     proc_freepagetable(p->pagetable, p->sz);
   p->pagetable = 0;
