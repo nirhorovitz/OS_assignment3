@@ -104,4 +104,11 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+
+  // GPU framebuffer mapping installed by sys_map_display.  When fb_va is
+  // non-zero the process's page table contains fb_pages PTEs starting at
+  // fb_va that point at the kernel-owned GPU framebuffer pages.  The
+  // pages are NOT freed when the mapping is torn down (kernel owns them).
+  uint64 fb_va;
+  int    fb_pages;
 };

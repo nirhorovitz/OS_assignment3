@@ -48,6 +48,10 @@
 #define FB_BYTES (SCREEN_W * SCREEN_H * 4)
 #define FB_PAGES ((FB_BYTES + PGSIZE - 1) / PGSIZE) // 300
 
+// Compile-time check: GPU_FB_PAGES (used by syscall code) must match the
+// page count the driver uses internally for its kernel framebuffer.
+_Static_assert(FB_PAGES == GPU_FB_PAGES, "FB_PAGES must equal GPU_FB_PAGES");
+
 // Font scale: each 8x8 glyph pixel is drawn as SCALExSCALE screen pixels
 #define SCALE 4
 
@@ -414,6 +418,18 @@ gpu_send(void *req, int req_len)
     free_desc(d0);
     free_desc(d1);
     release(&gpu_lock);
+}
+
+// ── Public: framebuffer page accessor ────────────────────────────────
+// Returns the kernel virtual (== physical) address of the i-th 4 KB page
+// of the GPU framebuffer.  Used by sys_map_display to install user PTEs
+// pointing at the kernel-owned framebuffer pages.
+void *
+virtio_gpu_fb_page(int i)
+{
+    if (i < 0 || i >= FB_PAGES)
+        return 0;
+    return fb[i];
 }
 
 // ── Public init ───────────────────────────────────────────────────────
