@@ -564,6 +564,39 @@ void virtio_gpu_commit(void)
     gpu_transfer_flush();
 }
 
+// ── Public: zero-copy page flip ──────────────────────────────────────
+// Re-point the GPU resource's backing list at the caller-supplied array
+// of FB_PAGES physical-page addresses.  No pixel data is copied: only
+// the (addr, length) pairs the device reads from on the next
+// TRANSFER_TO_HOST_2D are updated.
+//
+// pas: array of FB_PAGES physical addresses (one per 4 KB page, in
+//      scanout order).
+// n:   must equal FB_PAGES.
+// Returns 0 on success, -1 on argument error.
+int
+virtio_gpu_flip(uint64 *pas, int n)
+{
+    if (pas == 0 || n != FB_PAGES)
+        return -1;
+
+    // First detach the current backing so the device stops reading the
+    // old pages, then attach the new backing list built from the
+    // caller-supplied physical addresses.  gpu_send() serialises both
+    // commands behind gpu_lock so the display_daemon's commits cannot
+    // see a half-updated backing.
+    gpu_cmd_detach();
+
+    static struct virtio_gpu_mem_entry new_entries[FB_PAGES];
+    for (int i = 0; i < n; i++) {
+        new_entries[i].addr    = pas[i];
+        new_entries[i].length  = PGSIZE;
+        new_entries[i].padding = 0;
+    }
+    gpu_cmd_attach(new_entries, n);
+    return 0;
+}
+
 // ── GPU daemon ────────────────────────────────────────────────────────
 // Kernel process started by kproc_create().  Wakes every DISPLAY_DAEMON_TICKS
 // timer ticks and issues TRANSFER_TO_HOST_2D + RESOURCE_FLUSH so that
