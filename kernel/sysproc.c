@@ -111,10 +111,64 @@ sys_flip_display(void)
 //   Pass 0 to let the kernel auto-select the next available VA above p->sz.
 //
 // Returns the mapped virtual address on success, (uint64)-1 on failure.
-//
-// TODO: Students implement this syscall.
 uint64
 sys_map_display(void)
 {
-  return -1;
+  uint64 addr;
+  argaddr(0, &addr);
+
+  struct proc *p = myproc();
+
+  // Only one fb mapping per process.
+  if(p->fb_va != 0)
+    return -1;
+
+  const uint64 span = (uint64)GPU_FB_PAGES * PGSIZE;
+  uint64 va;
+
+  if(addr == 0){
+    // Auto-select: park the mapping at the first page-aligned VA strictly
+    // above p->sz. xv6 only uses [0, p->sz) for the user heap, so anything
+    // at or above PGROUNDUP(p->sz) is free in the user pagetable below
+    // TRAPFRAME.
+    va = PGROUNDUP(p->sz);
+    if(va == 0 || va + span > TRAPFRAME)
+      return -1;
+  } else {
+    if(addr % PGSIZE != 0)
+      return -1;
+    if(addr + span < addr)              // overflow
+      return -1;
+    if(addr + span > TRAPFRAME)         // would clobber trapframe/trampoline
+      return -1;
+
+    // Collision check: every page in [addr, addr+span) must currently be
+    // unmapped in the user page table.
+    for(uint64 a = addr; a < addr + span; a += PGSIZE){
+      pte_t *pte = walk(p->pagetable, a, 0);
+      if(pte && (*pte & PTE_V))
+        return -1;
+    }
+    va = addr;
+  }
+
+  // Install one PTE per kernel framebuffer page.  PTE_U makes the page
+  // reachable from user mode; PTE_R|PTE_W lets the user draw pixels
+  // directly into the kernel-owned fb[] pages.
+  for(int i = 0; i < GPU_FB_PAGES; i++){
+    void *pa = virtio_gpu_fb_page(i);
+    if(pa == 0 ||
+       mappages(p->pagetable, va + (uint64)i * PGSIZE, PGSIZE,
+                (uint64)pa, PTE_U | PTE_R | PTE_W) != 0){
+      // Roll back any partial mapping.  do_free=0: the fb pages are
+      // kernel-owned and must not be returned to kalloc's freelist.
+      if(i > 0)
+        uvmunmap(p->pagetable, va, i, 0);
+      return -1;
+    }
+  }
+
+  p->fb_va = va;
+  p->fb_pages = GPU_FB_PAGES;
+  return va;
 }
