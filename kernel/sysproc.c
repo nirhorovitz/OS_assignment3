@@ -96,12 +96,40 @@ sys_uptime(void)
 // that is exactly GPU_FB_PAGES (300) * PGSIZE bytes (i.e. 640x480x4 =
 // 1,228,800 bytes).  The buffer must already be fully mapped in the
 // calling process's address space.
-//
-// TODO: Students implement this syscall.
 uint64
 sys_flip_display(void)
 {
-  return -1;
+  uint64 buf;
+  argaddr(0, &buf);
+
+  // Argument validation: page-aligned, non-zero, range fits.
+  if(buf == 0 || (buf % PGSIZE) != 0)
+    return -1;
+  uint64 end = buf + (uint64)GPU_FB_PAGES * PGSIZE;
+  if(end < buf || end > MAXVA)
+    return -1;
+
+  struct proc *p = myproc();
+
+  // Walk the user's page table page-by-page.  We cannot just hand
+  // (uint64)buf to the device: a contiguous range of user virtual
+  // addresses is generally NOT contiguous in physical memory, so the
+  // device's backing list must enumerate each physical page on its own.
+  //
+  // walkaddr() also enforces the spec's "mapped with user permission"
+  // check: it returns 0 unless the PTE is valid AND has PTE_U set.
+  uint64 pas[GPU_FB_PAGES];
+  for(int i = 0; i < GPU_FB_PAGES; i++){
+    uint64 va = buf + (uint64)i * PGSIZE;
+    uint64 pa = walkaddr(p->pagetable, va);
+    if(pa == 0)
+      return -1;
+    pas[i] = pa;
+  }
+
+  if(virtio_gpu_flip(pas, GPU_FB_PAGES) != 0)
+    return -1;
+  return 0;
 }
 
 // sys_map_display: map the GPU's kernel framebuffer pages (fb[]) directly
